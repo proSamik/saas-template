@@ -14,6 +14,7 @@ import (
 	"saas-server/handlers"
 	"saas-server/middleware"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/joho/godotenv"
 	"github.com/rs/cors"
 )
@@ -48,47 +49,60 @@ func main() {
 	}
 	defer db.Close()
 
-	// Initialize schema
-	if err := db.InitSchema(); err != nil {
-		log.Fatal("Error initializing schema:", err)
-	}
-
-	// Initialize handlers and middleware
+	// Initialize router and handlers
+	r := chi.NewRouter()
 	authHandler := handlers.NewAuthHandler(db, os.Getenv("JWT_SECRET"))
 	authMiddleware := middleware.NewAuthMiddleware(os.Getenv("JWT_SECRET"))
 
-	// Create router
-	mux := http.NewServeMux()
-
-	// Auth routes (public)
-	mux.HandleFunc("/auth/register", authHandler.Register)
-	mux.HandleFunc("/auth/login", authHandler.Login)
-	mux.HandleFunc("/auth/google", authHandler.GoogleAuth)
-	mux.HandleFunc("/auth/refresh", authHandler.RefreshToken)
-	mux.HandleFunc("/auth/reset-password/request", authHandler.RequestPasswordReset)
-	mux.HandleFunc("/auth/reset-password", authHandler.ResetPassword)
-
-	// Account linking routes (protected)
-	mux.Handle("/auth/linked-accounts", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.GetLinkedAccounts)))
-	mux.Handle("/auth/link", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.LinkAccount)))
-	mux.Handle("/auth/link/", authMiddleware.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodDelete {
-			authHandler.UnlinkAccount(w, r)
-			return
-		}
-		http.NotFound(w, r)
-	})))
-
-	// User routes (protected)
-	mux.Handle("/user/profile", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdateProfile)))
-	mux.Handle("/user/password", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdatePassword)))
-
 	// Configure CORS
-	corsHandler := cors.New(cors.Options{
-		AllowedOrigins:   []string{os.Getenv("CORS_ORIGIN")},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
+	corsOrigin := os.Getenv("CORS_ORIGIN")
+	log.Printf("Configuring CORS with origin: %s", corsOrigin)
+
+	corsMiddleware := cors.New(cors.Options{
+		AllowedOrigins: []string{
+			corsOrigin,
+			"https://accounts.google.com",
+			"https://oauth2.googleapis.com",
+		},
+		AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders: []string{
+			"Accept",
+			"Authorization",
+			"Content-Type",
+			"X-CSRF-Token",
+			"X-Requested-With",
+			"Origin",
+			"Access-Control-Request-Method",
+			"Access-Control-Request-Headers",
+		},
+		ExposedHeaders:   []string{"X-CSRF-Token"},
 		AllowCredentials: true,
+		MaxAge:           300,  // Maximum value not ignored by any of major browsers
+		Debug:            true, // Enable CORS debug logging
+	})
+
+	// Add custom CORS logging middleware
+	corsWithLogging := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			log.Printf("Incoming request - Method: %s, Path: %s, Origin: %s",
+				r.Method, r.URL.Path, r.Header.Get("Origin"))
+			corsMiddleware.Handler(next).ServeHTTP(w, r)
+		})
+	}
+
+	// Apply global middleware
+	r.Use(corsWithLogging)
+	r.Use(middleware.CSRFMiddleware())
+
+	// Public routes
+	r.Get("/csrf-token", middleware.GetCSRFToken) // Endpoint to get CSRF token
+	r.Post("/auth/register", authHandler.Register)
+	r.Post("/auth/login", authHandler.Login)
+
+	// Protected routes
+	r.Group(func(r chi.Router) {
+		r.Use(authMiddleware.RequireAuth)
+		// Add protected routes here
 	})
 
 	// Start server
@@ -97,8 +111,8 @@ func main() {
 		port = "8080"
 	}
 
-	log.Printf("Server starting on port %s", port)
-	if err := http.ListenAndServe(":"+port, corsHandler.Handler(mux)); err != nil {
-		log.Fatal("Error starting server:", err)
+	log.Printf("Server starting on port %s...\n", port)
+	if err := http.ListenAndServe(":"+port, r); err != nil {
+		log.Fatal(err)
 	}
 }

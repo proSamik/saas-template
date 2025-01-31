@@ -59,9 +59,19 @@ interface LinkedAccount {
   email: string
 }
 
-export const authConfig = {
+const handler = NextAuth({
   providers: [
-    // Email/password authentication provider
+    GoogleProvider({
+      clientId: process.env.GOOGLE_CLIENT_ID!,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+      authorization: {
+        params: {
+          prompt: "consent",
+          access_type: "offline",
+          response_type: "code"
+        }
+      }
+    }),
     CredentialsProvider({
       id: 'credentials',
       name: 'Credentials',
@@ -99,117 +109,59 @@ export const authConfig = {
         }
       },
     }),
-    // Google OAuth provider configuration
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      authorization: {
-        params: {
-          prompt: "consent",
-          access_type: "offline",
-          response_type: "code"
-        }
-      }
-    }),
   ],
   callbacks: {
-    // Handle sign in process and validate with our API
-    async signIn(params: any) {
-      const { user, account, profile, trigger } = params
-      console.log('[NextAuth] Sign in callback:', { 
-        provider: account?.provider,
-        email: user.email,
-        trigger
-      })
-
-      // If this is a link operation, handle it differently
-      if (trigger === 'link') {
-        try {
-          console.log('[NextAuth] Linking account')
-          const response = await axios.post(`${process.env.NEXT_PUBLIC_API_URL}/auth/link`, {
-            provider: account?.provider,
-            token: account?.id_token,
-            user: {
-              email: profile?.email,
-              name: profile?.name,
-              image: profile?.image
-            }
-          }, {
-            headers: {
-              'Authorization': `Bearer ${user.accessToken}`
-            }
-          })
-          
-          return true
-        } catch (error: any) {
-          console.error('[NextAuth] Account linking failed:', error.response?.data || error.message)
-          return false
-        }
-      }
-
+    async signIn({ user, account }) {
       if (account?.provider === 'google') {
         try {
-          console.log('[NextAuth] Processing Google sign in')
           const response = await axios.post(`${process.env.NEXT_PUBLIC_API_URL}/auth/google`, {
-            token: account.id_token,
-            user: {
-              email: profile?.email,
-              name: profile?.name,
-              image: profile?.image
+            token: account.access_token,
+            email: user.email,
+            name: user.name
+          }, {
+            headers: {
+              'Content-Type': 'application/json',
+              'Origin': process.env.NEXT_PUBLIC_CLIENT_URL
             }
-          })
+          });
           
-          const userData = response.data as AuthUser
-          if (userData) {
-            console.log('[NextAuth] Google sign in successful:', { id: userData.id })
-            user.id = userData.id
-            user.name = userData.name
-            user.email = userData.email
-            user.accessToken = userData.token
-            return true
+          if (response.data?.accessToken) {
+            user.accessToken = response.data.accessToken;
+            return true;
           }
-        } catch (error: any) {
-          console.error('[NextAuth] Google sign in failed:', error.response?.data || error.message)
-          return false
+          return false;
+        } catch (error) {
+          console.error('Google sign-in error:', error);
+          return false;
         }
       }
-      return true
+      return true;
     },
-    // Manage JWT token creation and updates
     async jwt({ token, user, account }) {
-      console.log('[NextAuth] JWT callback:', { userId: user?.id, tokenId: token.id })
-      
-      if (user) {
-        token.id = user.id
-        token.accessToken = user.accessToken
+      if (user?.accessToken) {
+        token.accessToken = user.accessToken;
+      } else if (account?.access_token) {
+        token.accessToken = account.access_token;
       }
-      if (account?.access_token) {
-        token.accessToken = account.access_token
+      if (user?.id) {
+        token.id = user.id;
       }
-      return token
+      return token;
     },
-    // Handle session data and token synchronization
     async session({ session, token }) {
-      if (session.user && token.id) {
-        session.user.id = token.id
-        session.accessToken = token.accessToken
+      if (token?.accessToken) {
+        session.accessToken = token.accessToken as string;
       }
-      return session
-    },
+      if (token?.id) {
+        session.user.id = token.id as string;
+      }
+      return session;
+    }
   },
   pages: {
     signIn: '/auth/login',
     error: '/auth/error',
-    newUser: '/auth/signup',
-    verifyRequest: '/auth/verify-request',
-  },
-  debug: process.env.NODE_ENV === 'development',
-} satisfies NextAuthConfig
+  }
+})
 
-// Initialize and export NextAuth handlers and utilities
-export const { handlers: { GET, POST }, auth, signIn, signOut } = NextAuth({
-  ...authConfig,
-  session: { strategy: 'jwt' },
-  secret: process.env.NEXTAUTH_SECRET,
-  debug: process.env.NODE_ENV === 'development',
-}) 
+export { handler as GET, handler as POST } 
