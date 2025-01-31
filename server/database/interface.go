@@ -15,6 +15,10 @@ type DBInterface interface {
 	UpdatePassword(id, hashedPassword string) error
 	UserExists(email string) (bool, error)
 
+	// Subscription operations
+	UpdateUserSubscription(userID string, subscription *models.Subscription) error
+	GetUserSubscription(userID string) (*models.Subscription, error)
+
 	// Session operations
 	CreateSession(userID string, token string, expiresAt time.Time, deviceInfo string) error
 	IsTokenBlacklisted(token string) (bool, error)

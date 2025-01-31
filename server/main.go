@@ -55,6 +55,7 @@ func main() {
 	// Initialize handlers and middleware
 	authHandler := handlers.NewAuthHandler(db, os.Getenv("JWT_SECRET"))
 	authMiddleware := middleware.NewAuthMiddleware(db, os.Getenv("JWT_SECRET"))
+	subscriptionHandler := handlers.NewSubscriptionHandler(db)
 
 	// Create router
 	mux := http.NewServeMux()
@@ -81,6 +82,10 @@ func main() {
 	// User routes (protected)
 	mux.Handle("/user/profile", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdateProfile)))
 	mux.Handle("/user/password", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdatePassword)))
+
+	// Payment webhook route (public)
+	// Payment webhook should be protected from unauthorized access
+	mux.HandleFunc("/payment/webhook", middleware.ValidateWebhookSignature(subscriptionHandler.HandleWebhook))
 
 	// Configure CORS
 	corsHandler := cors.New(cors.Options{

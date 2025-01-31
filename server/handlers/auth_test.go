@@ -151,6 +151,19 @@ func (m *MockDB) MarkPasswordResetTokenUsed(token string) error {
 	return args.Error(0)
 }
 
+func (m *MockDB) GetUserSubscription(userID string) (*models.Subscription, error) {
+	args := m.Called(userID)
+	if sub := args.Get(0); sub != nil {
+		return sub.(*models.Subscription), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockDB) UpdateUserSubscription(userID string, subscription *models.Subscription) error {
+	args := m.Called(userID, subscription)
+	return args.Error(0)
+}
+
 func TestLogin(t *testing.T) {
 	tests := []struct {
 		name           string
