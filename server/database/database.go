@@ -183,6 +183,29 @@ func (db *DB) InitSchema() error {
 		return fmt.Errorf("error creating token_blacklist table: %v", err)
 	}
 
+	// Create subscriptions table if it doesn't exist
+	subscriptionsTable := `
+		CREATE TABLE IF NOT EXISTS subscriptions (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			user_id UUID NOT NULL,
+			lemon_squeezy_id VARCHAR(255) UNIQUE NOT NULL,
+			order_id VARCHAR(255) NOT NULL,
+			product_id VARCHAR(255) NOT NULL,
+			variant_id VARCHAR(255) NOT NULL,
+			status VARCHAR(50) NOT NULL,
+			renews_at TIMESTAMP WITH TIME ZONE NOT NULL,
+			ends_at TIMESTAMP WITH TIME ZONE NOT NULL,
+			trial_ends_at TIMESTAMP WITH TIME ZONE,
+			paused_at TIMESTAMP WITH TIME ZONE,
+			cancelled_at TIMESTAMP WITH TIME ZONE,
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+		)`
+	if _, err := tx.Exec(subscriptionsTable); err != nil {
+		return fmt.Errorf("error creating subscriptions table: %v", err)
+	}
+
 	// Commit the transaction
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("error committing transaction: %v", err)
@@ -559,4 +582,134 @@ func (db *DB) UpdateSessionActivity(token string) error {
 	}
 
 	return nil
+}
+
+// CreateSubscription creates a new subscription record
+func (db *DB) CreateSubscription(sub *models.Subscription) error {
+	query := `
+		INSERT INTO subscriptions (
+			user_id, lemon_squeezy_id, order_id, product_id, variant_id, 
+			status, renews_at, ends_at, trial_ends_at, paused_at, cancelled_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+
+	_, err := db.Exec(query,
+		sub.UserID,
+		sub.LemonSqueezyID,
+		sub.OrderID,
+		sub.ProductID,
+		sub.VariantID,
+		sub.Status,
+		sub.RenewsAt,
+		sub.EndsAt,
+		sub.TrialEndsAt,
+		sub.PausedAt,
+		sub.CancelledAt,
+	)
+	return err
+}
+
+// UpdateSubscription updates an existing subscription
+func (db *DB) UpdateSubscription(sub *models.Subscription) error {
+	query := `
+		UPDATE subscriptions 
+		SET status = $1, 
+			renews_at = $2,
+			ends_at = $3,
+			trial_ends_at = $4,
+			paused_at = $5,
+			cancelled_at = $6,
+			updated_at = NOW()
+		WHERE lemon_squeezy_id = $7`
+
+	result, err := db.Exec(query,
+		sub.Status,
+		sub.RenewsAt,
+		sub.EndsAt,
+		sub.TrialEndsAt,
+		sub.PausedAt,
+		sub.CancelledAt,
+		sub.LemonSqueezyID,
+	)
+	if err != nil {
+		return err
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetSubscriptionByLemonSqueezyID retrieves a subscription by its LemonSqueezy ID
+func (db *DB) GetSubscriptionByLemonSqueezyID(lemonSqueezyID string) (*models.Subscription, error) {
+	query := `
+		SELECT user_id, lemon_squeezy_id, order_id, product_id, variant_id,
+			   status, renews_at, ends_at, trial_ends_at, paused_at, cancelled_at,
+			   created_at, updated_at
+		FROM subscriptions
+		WHERE lemon_squeezy_id = $1`
+
+	var sub models.Subscription
+	err := db.QueryRow(query, lemonSqueezyID).Scan(
+		&sub.UserID,
+		&sub.LemonSqueezyID,
+		&sub.OrderID,
+		&sub.ProductID,
+		&sub.VariantID,
+		&sub.Status,
+		&sub.RenewsAt,
+		&sub.EndsAt,
+		&sub.TrialEndsAt,
+		&sub.PausedAt,
+		&sub.CancelledAt,
+		&sub.CreatedAt,
+		&sub.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sub, nil
+}
+
+// GetActiveSubscriptionByUserID retrieves the active subscription for a user
+func (db *DB) GetActiveSubscriptionByUserID(userID uint64) (*models.Subscription, error) {
+	query := `
+		SELECT user_id, lemon_squeezy_id, order_id, product_id, variant_id,
+			   status, renews_at, ends_at, trial_ends_at, paused_at, cancelled_at,
+			   created_at, updated_at
+		FROM subscriptions
+		WHERE user_id = $1 AND status = 'active'
+		ORDER BY created_at DESC
+		LIMIT 1`
+
+	var sub models.Subscription
+	err := db.QueryRow(query, userID).Scan(
+		&sub.UserID,
+		&sub.LemonSqueezyID,
+		&sub.OrderID,
+		&sub.ProductID,
+		&sub.VariantID,
+		&sub.Status,
+		&sub.RenewsAt,
+		&sub.EndsAt,
+		&sub.TrialEndsAt,
+		&sub.PausedAt,
+		&sub.CancelledAt,
+		&sub.CreatedAt,
+		&sub.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sub, nil
 }
