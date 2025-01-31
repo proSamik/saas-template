@@ -11,6 +11,7 @@
   "dependencies": {
     "@headlessui/react": "^2.2.0",
     "@heroicons/react": "^2.2.0",
+    "@lemonsqueezy/lemonsqueezy.js": "^4.0.0",
     "@tailwindcss/forms": "^0.5.10",
     "axios": "^1.7.9",
     "class-variance-authority": "^0.7.1",

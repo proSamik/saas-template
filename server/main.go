@@ -82,6 +82,9 @@ func main() {
 	mux.Handle("/user/profile", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdateProfile)))
 	mux.Handle("/user/password", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdatePassword)))
 
+	// Set up HTTP routes
+	mux.HandleFunc("/webhook", handlers.WebhookHandler)
+
 	// Configure CORS
 	corsHandler := cors.New(cors.Options{
 		AllowedOrigins:   []string{os.Getenv("CORS_ORIGIN")},
