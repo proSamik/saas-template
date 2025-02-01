@@ -38,6 +38,13 @@ type DBInterface interface {
 	MarkPasswordResetTokenUsed(token string) error
 
 	// Order operations
-	CreateOrder(userID string, orderID int, customerID int, productID int, totalPrice int, status string) error
-	GetUserOrders(userID string) ([]Order, error)
+	CreateOrder(userID string, orderID int, customerID int, productID int, variantID int, userEmail string, status string) error
+	GetUserOrders(userID string) ([]models.Orders, error)
+
+	// Subscription operations
+	CreateSubscription(subscription *models.Subscription) error
+	UpdateUserSubscription(userID string, subscriptionID string, customerID int, variantID int, renewsAt *time.Time) error
+	UpdateSubscriptionDetails(subscriptionID string, variantID int, renewsAt *time.Time) error
+	UpdateSubscriptionStatus(subscriptionID string, status string, cancelled bool, pauseMode string, resumesAt *time.Time, endsAt *time.Time) error
+	UpdateSubscriptionPayment(subscriptionID string, status string, renewsAt *time.Time) error
 }

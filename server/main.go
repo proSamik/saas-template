@@ -86,7 +86,10 @@ func main() {
 	mux.Handle("/user/password", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.UpdatePassword)))
 
 	// Payment webhook routes - initialize handler once for better resource management
-	webhookHandler := &handlers.Handler{DB: db}
+	webhookHandler := &handlers.Handler{
+		WebhookHandler: &handlers.WebhookHandler{DB: db},
+		DB:             db,
+	}
 	mux.HandleFunc("/payment/webhook", webhookHandler.HandleWebhook)
 
 	// Configure CORS
