@@ -22,17 +22,18 @@ type WebhookPayload struct {
 		Type       string `json:"type"`
 		ID         string `json:"id"`
 		Attributes struct {
-			StoreID    int        `json:"store_id"`
-			CustomerID int        `json:"customer_id"`
-			OrderID    int        `json:"order_number"`
-			Status     string     `json:"status"`
-			UserName   string     `json:"user_name"`
-			UserEmail  string     `json:"user_email"`
-			Refunded   bool       `json:"refunded"`
-			RefundedAt *time.Time `json:"refunded_at"`
-			Cancelled  bool       `json:"cancelled"`
-			ProductID  int        `json:"product_id"`
-			Pause      *struct {
+			StoreID     int        `json:"store_id"`
+			CustomerID  int        `json:"customer_id"`
+			OrderID     int        `json:"order_number"`
+			Status      string     `json:"status"`
+			UserName    string     `json:"user_name"`
+			UserEmail   string     `json:"user_email"`
+			Refunded    bool       `json:"refunded"`
+			RefundedAt  *time.Time `json:"refunded_at"`
+			Cancelled   bool       `json:"cancelled"`
+			ProductID   int        `json:"product_id"`
+			OrderItemID int        `json:"order_item_id"`
+			Pause       *struct {
 				Mode      string     `json:"mode"`
 				ResumesAt *time.Time `json:"resumes_at"`
 			} `json:"pause"`
@@ -201,7 +202,6 @@ func (h *WebhookHandler) ResumeSubscription(c *gin.Context) {
 }
 
 func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
-	log.Printf("[Webhook] Received new webhook request from %s", r.RemoteAddr)
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -209,9 +209,6 @@ func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to read request body", http.StatusBadRequest)
 		return
 	}
-
-	// Log raw webhook payload for debugging
-	log.Printf("[Webhook] Raw payload: %s", string(body))
 
 	// Get the signature from header
 	signature := r.Header.Get("x-signature")
@@ -246,12 +243,10 @@ func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[Webhook] Processing order creation")
 		// Check if CustomData is available
 		if len(payload.Meta.CustomData) == 0 {
-			log.Printf("[Webhook] Error: No user ID provided in CustomData")
-			http.Error(w, "Missing user ID in CustomData", http.StatusBadRequest)
-			return
+			return fmt.Errorf("no user ID provided in CustomData")
 		}
 		// Create order record
-		err = h.DB.CreateOrder(
+		return h.DB.CreateOrder(
 			payload.Meta.CustomData["user_id"],
 			payload.Data.Attributes.OrderID,
 			payload.Data.Attributes.CustomerID,
@@ -261,13 +256,26 @@ func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			payload.Data.Attributes.Status,
 		)
 
+	case "order_refunded":
+		log.Printf("[Webhook] Processing order refund")
+		// Update order status and refund timestamp
+		return h.DB.UpdateOrderRefund(
+			payload.Data.Attributes.OrderID,
+			payload.Data.Attributes.RefundedAt,
+		)
+
+	default:
+		return fmt.Errorf("unhandled order event type: %s", payload.Meta.EventName)
+	}
+}
+
+func (h *WebhookHandler) handleSubscriptionWebhook(payload WebhookPayload) error {
+	switch payload.Meta.EventName {
 	case "subscription_created":
 		log.Printf("[Webhook] Processing subscription creation")
 		// Check if CustomData is available
 		if len(payload.Meta.CustomData) == 0 {
-			log.Printf("[Webhook] Error: No user ID provided in CustomData")
-			http.Error(w, "Missing user ID in CustomData", http.StatusBadRequest)
-			return
+			return fmt.Errorf("no user ID provided in CustomData")
 		}
 		// Create subscription record
 		subscription := &models.Subscription{
@@ -277,6 +285,7 @@ func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			CustomerID:     payload.Data.Attributes.CustomerID,
 			ProductID:      payload.Data.Attributes.FirstOrderItem.ProductID,
 			VariantID:      payload.Data.Attributes.FirstOrderItem.VariantID,
+			OrderItemID:    payload.Data.Attributes.OrderItemID,
 			Status:         payload.Data.Attributes.Status,
 			Cancelled:      payload.Data.Attributes.Cancelled,
 			APIURL:         payload.Data.Links.Self,
@@ -286,9 +295,86 @@ func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:      payload.Data.Attributes.CreatedAt,
 			UpdatedAt:      payload.Data.Attributes.UpdatedAt,
 		}
-		err = h.DB.CreateSubscription(subscription)
+		return h.DB.CreateSubscription(subscription)
 
-	case "subscription_updated", "subscription_payment_success", "subscription_payment_recovered", "subscription_plan_changed":
+	case "subscription_updated", "subscription_payment_success", "subscription_payment_recovered", "subscription_plan_changed", "subscription_invoice_created", "subscription_invoice_paid":
+		log.Printf("[Webhook] Processing subscription update/payment/plan change")
+		return h.DB.UpdateSubscription(
+			payload.Data.ID,
+			payload.Data.Attributes.Status,
+			payload.Data.Attributes.Cancelled,
+			payload.Data.Attributes.FirstOrderItem.VariantID,
+			payload.Data.Attributes.RenewsAt,
+			payload.Data.Attributes.EndsAt,
+			payload.Data.Attributes.TrialEndsAt,
+		)
+
+	case "subscription_cancelled", "subscription_expired":
+		log.Printf("[Webhook] Processing subscription cancellation/expiration")
+		return h.DB.UpdateSubscription(
+			payload.Data.ID,
+			payload.Data.Attributes.Status,
+			true,
+			payload.Data.Attributes.FirstOrderItem.VariantID,
+			nil,
+			payload.Data.Attributes.EndsAt,
+			nil,
+		)
+
+	case "subscription_paused":
+		log.Printf("[Webhook] Processing subscription pause")
+		return h.DB.UpdateSubscription(
+			payload.Data.ID,
+			"paused",
+			false,
+			payload.Data.Attributes.FirstOrderItem.VariantID,
+			nil,
+			nil,
+			nil,
+		)
+
+	case "subscription_unpaused", "subscription_resumed":
+		log.Printf("[Webhook] Processing subscription unpause/resume")
+		return h.DB.UpdateSubscription(
+			payload.Data.ID,
+			"active",
+			false,
+			payload.Data.Attributes.FirstOrderItem.VariantID,
+			payload.Data.Attributes.RenewsAt,
+			nil,
+			nil,
+		)
+
+	case "subscription_payment_failed":
+		log.Printf("[Webhook] Processing failed payment")
+		return h.DB.UpdateSubscription(
+			payload.Data.ID,
+			"failed",
+			false,
+			payload.Data.Attributes.FirstOrderItem.VariantID,
+			nil,
+			nil,
+			nil,
+		)
+
+	case "subscription_payment_refunded":
+		log.Printf("[Webhook] Processing subscription payment refund")
+		return h.DB.UpdateSubscription(
+			payload.Data.ID,
+			"refunded",
+			false,
+			payload.Data.Attributes.FirstOrderItem.VariantID,
+			nil,
+			nil,
+			nil,
+		)
+
+	default:
+		return fmt.Errorf("unhandled subscription event type: %s", payload.Meta.EventName)
+	}
+}
+
+	case "subscription_updated", "subscription_payment_success", "subscription_payment_recovered", "subscription_plan_changed", "subscription_invoice_created", "subscription_invoice_paid":
 		log.Printf("[Webhook] Processing subscription update/payment/plan change")
 		// Update subscription using existing UpdateSubscription function
 		err = h.DB.UpdateSubscription(
@@ -364,14 +450,6 @@ func (h *WebhookHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			nil,
 			nil,
 			nil,
-		)
-
-	case "order_refunded":
-		log.Printf("[Webhook] Processing order refund")
-		// Update order status and refund timestamp
-		err = h.DB.UpdateOrderRefund(
-			payload.Data.Attributes.OrderID,
-			payload.Data.Attributes.RefundedAt,
 		)
 
 	default:

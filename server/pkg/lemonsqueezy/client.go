@@ -117,6 +117,7 @@ func (c *Client) GetVariants(productID string) (*VariantResponse, error) {
 
 // CreateCheckout creates a new checkout
 func (c *Client) CreateCheckout(storeID string, variantID string, email string, customData map[string]interface{}) (map[string]interface{}, error) {
+
 	body := map[string]interface{}{
 		"data": map[string]interface{}{
 			"type": "checkouts",
