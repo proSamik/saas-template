@@ -328,9 +328,7 @@ export const authService = {
           const response = await api.post('/auth/verify', { token });
           console.log('[Auth] Email verification response:', response.data);
           console.log('[Auth] Email verification successful');
-        } catch {
-          console.error('[Auth] Email verification failed');
-        }
+        // No error handling is performed here; the error will propagate up the call stack.
       }
     );
   },
