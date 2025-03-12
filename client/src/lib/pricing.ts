@@ -96,9 +96,26 @@ export const getStatusColor = (status: string | null | undefined): string => {
  * @param userData The user data object
  * @returns Boolean indicating if the user has an active subscription
  */
-export const hasActiveSubscription = (userData: any): boolean => {
+interface UserData {
+  subscription?: {
+    status?: string;
+    variantId?: string | number;
+  };
+}
+
+export const hasActiveSubscription = (userData: UserData): boolean => {
+  // Check if userData and subscription exist
+  if (!userData || !userData.subscription) {
+    return false;
+  }
+  
+  // Check if status is 'active' (case-insensitive) and variantId exists
+  const status = userData.subscription.status;
+  const variantId = userData.subscription.variantId;
+  
   return (
-    userData?.subscription?.status?.toLowerCase() === 'active' &&
-    userData?.subscription?.variantId
+    typeof status === 'string' && 
+    status.toLowerCase() === 'active' &&
+    Boolean(variantId)
   );
 } 

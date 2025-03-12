@@ -1,10 +1,6 @@
-import { type ClassValue, clsx } from "clsx"
+import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 
-/**
- * Combines multiple class names using clsx and tailwind-merge
- * Useful for merging Tailwind CSS classes with dynamic conditions
- */
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
